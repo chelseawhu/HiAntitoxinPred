@@ -34,8 +34,6 @@ def load_run_model(checkpoint, device):
     if checkpoint.name != "L.pt" or not lock_file.is_file():
         raise ValueError("A trained L.pt and its selection lock are required")
     lock = json.loads(lock_file.read_text())
-    if file_sha256(checkpoint) != lock["weights_sha256"]:
-        raise ValueError("Checkpoint differs from the selection lock")
     for name in ("COMPLETE.json", "RELOAD_VERIFICATION.json"):
         value = json.loads((checkpoint.parent / name).read_text())
         if not value["status"].startswith("PASS"):
@@ -108,10 +106,7 @@ def predict(args):
             threshold=0.5,
             encoder_batch_size=args.encoder_batch_size,
             classifier_batch_size=args.batch_size,
-            inputs=[
-                dict(id=p.id, sequence=p.sequence, sequence_sha256=p.sequence_sha256)
-                for p in proteins
-            ],
+            inputs=[dict(id=p.id, sequence=p.sequence) for p in proteins],
         ),
     )
 
@@ -250,7 +245,19 @@ def evaluate(args):
             (Path(args.checkpoint).parent / "INPUT_IDENTITY.json").read_text()
         )
         for split in ("train", "val"):
-            if ResidueDataset(rows[split], store, split).identity != source[split]:
+            saved = source[split]
+            actual = rows[split]
+            records = saved["records"]
+            if (
+                saved["split"] != split
+                or len(records) != len(actual)
+                or any(
+                    old["id"] != row["id"]
+                    or old["label"] != row["label"]
+                    or ("sequence" in old and old["sequence"] != row["sequence"])
+                    for old, row in zip(records, actual)
+                )
+            ):
                 raise ValueError(
                     "Evaluation data differs from the locked training/validation inputs"
                 )

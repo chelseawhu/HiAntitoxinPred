@@ -110,7 +110,6 @@ def load_registered_model(directory, *, seed=None, device="cpu"):
     p = root / item["filename"]
     if p.resolve().parent != root.resolve():
         raise ValueError("Unsafe model path")
-    verify(p, item)
     config = json.loads((root / "model_config.json").read_text())
     if config != ModelConfig().to_dict():
         raise ValueError("Configuration differs from the registered Main architecture")

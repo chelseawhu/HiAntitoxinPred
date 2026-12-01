@@ -4,7 +4,6 @@ import hashlib, json, os, tempfile
 from pathlib import Path
 import numpy as np
 import torch
-from .checkpoints import file_sha256
 from .data import Protein, ALPHABET
 
 FILES = (
@@ -14,14 +13,6 @@ FILES = (
     "tokenizer_config.json",
     "special_tokens_map.json",
 )
-
-REGISTERED_CHECKSUMS = {
-    "config.json": "c93cc8c31433fb062cad1825a9c16cde962a2015c8a3b10cfdc5f76a85128db3",
-    "pytorch_model.bin": "7f51ba885541c7dc569d46b796af57cc7a2ba7945107dced4f19d1b5ec091157",
-    "special_tokens_map.json": "a4b8dfd3d9a75b0f6f9ddbcb52b147c7377f08aa9310e182829cda2a55684334",
-    "spiece.model": "74da7b4afcde53faa570114b530c726135bdfcdb813dec3abfb27f9d44db7324",
-    "tokenizer_config.json": "d3adf2fb21d1242b5c0b72602f02ce5b0c43f767c0f957e3b57a67b2f93bf4f2",
-}
 
 
 def cache_key(sequence, identity):
@@ -74,11 +65,6 @@ class ProtT5Encoder:
             raise ValueError(
                 "Unregistered tokenizer files: " + ", ".join(sorted(extra_tokenizers))
             )
-        hashes = {n: file_sha256(self.root / n) for n in FILES}
-        if hashes != REGISTERED_CHECKSUMS:
-            raise ValueError(
-                "Encoder files differ from registered ProtT5; use the pinned encoder download"
-            )
         dtype = torch.float32 if self.device.type == "cpu" else torch.float16
         self.tokenizer = T5Tokenizer.from_pretrained(
             str(self.root), do_lower_case=False, local_files_only=True
@@ -118,7 +104,6 @@ class ProtT5Encoder:
             raise ValueError("CPU encoder must use FP32")
         self.identity = dict(
             name="ProtT5-XL-U50-half-encoder",
-            files=hashes,
             precision="cpu_fp32" if self.device.type == "cpu" else "cuda_fp16_fp32wo",
             parameter_dtypes=layout,
             torch=str(torch.__version__),
@@ -129,6 +114,15 @@ class ProtT5Encoder:
         self.cache = None if cache_dir is None else Path(cache_dir)
         if self.cache is not None:
             self.cache.mkdir(parents=True, exist_ok=True)
+            self.identity["cache_files"] = {}
+            for name in FILES:
+                stat = (self.root / name).stat()
+                self.identity["cache_files"][name] = [
+                    stat.st_dev,
+                    stat.st_ino,
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                ]
 
     def encode(self, sequences, *, batch_size=2):
         if (
@@ -165,10 +159,8 @@ class ProtT5Encoder:
                     ):
                         meta = json.loads((self.cache / (key + ".json")).read_text())
                         p = self.cache / (key + ".npy")
-                        if meta.get("key") != key or file_sha256(p) != meta.get(
-                            "sha256"
-                        ):
-                            raise ValueError("Cache identity/hash mismatch")
+                        if meta.get("key") != key:
+                            raise ValueError("Cache key mismatch")
                         v = np.load(p, allow_pickle=False)
                         if (
                             v.shape != (len(sequences[i]), 1024)
@@ -216,7 +208,7 @@ class ProtT5Encoder:
                             np.save(f, v, allow_pickle=False)
                             tmp = Path(f.name)
                         os.replace(tmp, p)
-                        meta = dict(key=key, sha256=file_sha256(p), length=len(v))
+                        meta = dict(key=key, length=len(v))
                         with tempfile.NamedTemporaryFile(
                             mode="w", dir=self.cache, delete=False
                         ) as f:

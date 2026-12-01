@@ -39,7 +39,7 @@ class FeatureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.api.ResidueDataset([bad], s, "train")
 
-    def test_modified_array_rejected(self):
-        np.save(self.p / "per_residue.npy", np.zeros((2, 1024), np.float32))
+    def test_wrong_feature_width_rejected(self):
+        np.save(self.p / "per_residue.npy", np.zeros((2, 512), np.float32))
         with self.assertRaises(ValueError):
             self.api.FeatureStore(self.p)

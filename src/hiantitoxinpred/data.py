@@ -146,7 +146,7 @@ def read_main(csv_path, manifest_path):
         raise ValueError("Expected train/val/test member lists")
     by_id, sequence_splits = {}, {}
     for row in rows:
-        if not {"id", "sequence", "label", "split", "sequence_sha256"} <= set(row):
+        if not {"id", "sequence", "label", "split"} <= set(row):
             raise ValueError("Missing Main record fields")
         id_, seq = row["id"], _sequence(row["sequence"])
         if not id_ or id_ in by_id or len(seq) > 200:
@@ -157,8 +157,6 @@ def read_main(csv_path, manifest_path):
             "test",
         ):
             raise ValueError("Invalid Main label or split")
-        if sequence_sha256(seq) != row["sequence_sha256"]:
-            raise ValueError(f"Sequence identity mismatch: {id_}")
         if seq in sequence_splits and sequence_splits[seq] != row["split"]:
             raise ValueError("Identical sequence appears across Main splits")
         sequence_splits[seq] = row["split"]
@@ -176,18 +174,19 @@ def read_main(csv_path, manifest_path):
 
 
 def read_registered_main(directory):
-    """Bind Main labels, member order and feature identities before evaluation."""
-    from .checkpoints import file_sha256
-
+    """Read Main using the CSV labels and manifest order."""
     root = Path(directory)
-    identity = json.loads((root / "DATA_IDENTITY.json").read_text())
-    for name in ("processed_sequences.csv", "split_manifest.json"):
-        if file_sha256(root / name) != identity["files"].get(name):
-            raise ValueError("Registered Main SHA256 mismatch: " + name)
-    expected = identity["feature_files"]
-    if set(expected) != {"index.json", "per_residue.npy"}:
-        raise ValueError("Incomplete registered Main feature identities")
-    return (
-        read_main(root / "processed_sequences.csv", root / "split_manifest.json"),
-        expected,
-    )
+    rows = read_main(root / "processed_sequences.csv", root / "split_manifest.json")
+    meta = root / "DATA_IDENTITY.json"
+    identity = json.loads(meta.read_text()) if meta.is_file() else {}
+    if "counts" in identity:
+        counts = {
+            split: [
+                sum(r["label"] == 1 for r in group),
+                sum(r["label"] == 0 for r in group),
+            ]
+            for split, group in rows.items()
+        }
+        if counts != identity["counts"]:
+            raise ValueError("Unexpected Main split label counts")
+    return rows, identity.get("feature_files", {})

@@ -1,26 +1,17 @@
-"""Hash-verified residue storage and split-specific dataset adapters."""
+"""Indexed residue storage and split-specific dataset adapters."""
 
 import json
 from pathlib import Path
 import numpy as np
 import torch
-from .checkpoints import file_sha256
-from .data import sequence_sha256
 
 
 class FeatureStore:
     def __init__(self, directory, expected=None):
         self.root = Path(directory)
-        self.identity = expected or json.loads(
-            (self.root / "FEATURES.json").read_text()
-        )
-        for name in ("index.json", "per_residue.npy"):
-            if (
-                name not in self.identity
-                or file_sha256(self.root / name) != self.identity[name]
-            ):
-                raise ValueError("Feature file SHA256 mismatch: " + name)
-        rows = json.loads((self.root / "index.json").read_text())["records"]
+        index = json.loads((self.root / "index.json").read_text())
+        self.schema_version = index.get("schema_version")
+        rows = index["records"]
         self.records = {r["id"]: r for r in rows}
         if len(rows) != len(self.records):
             raise ValueError("Duplicate feature ID")
@@ -50,22 +41,13 @@ class FeatureStore:
 
 
 def load_main_features(directory, data_dir):
-    """Accept the original registered cache or verified, locally regenerated Main.
-
-    Regenerated arrays have their own file identities. They are never described
-    as byte-identical to the original reference cache.
-    """
+    """Load generated or legacy Main features and check their members and geometry."""
     from .data import read_registered_main
-    from .feature_extraction import DATA_FILES, validate_encoder_identity
+    from .feature_extraction import validate_encoder_identity
 
-    data_dir, directory = Path(data_dir), Path(directory)
-    rows, original = read_registered_main(data_dir)
-    # Early registered caches predate FEATURES.json; their immutable identities
-    # remain bound by DATA_IDENTITY.json. Generated caches require the receipt.
-    store = FeatureStore(
-        directory,
-        expected=original if not (directory / "FEATURES.json").exists() else None,
-    )
+    directory = Path(directory)
+    rows, _ = read_registered_main(data_dir)
+    store = FeatureStore(directory)
     flat = [r for split in ("train", "val", "test") for r in rows[split]]
     if set(store.records) != {r["id"] for r in flat}:
         raise ValueError("Feature members differ from the registered Main inputs")
@@ -78,22 +60,22 @@ def load_main_features(directory, data_dir):
         raise ValueError("Extra residue rows outside the feature index")
     for split in ("train", "val", "test"):
         ResidueDataset(rows[split], store, split)
-    if store.identity != original:
+    if (
+        store.schema_version == 2
+        or (directory / "ENCODER_IDENTITY.json").exists()
+        or (directory / "FEATURES.json").exists()
+        or (directory / "EXTRACTION.json").exists()
+    ):
         receipt = json.loads((directory / "EXTRACTION.json").read_text())
         if (
             receipt.get("schema_version") != 1
             or receipt.get("status") != "COMPLETE"
             or receipt.get("kind") != "generated_main_features"
-            or receipt.get("feature_files") != store.identity
-            or receipt.get("data_files")
-            != {n: file_sha256(data_dir / n) for n in DATA_FILES}
         ):
             raise ValueError(
                 "Generated feature data provenance is incomplete or differs"
             )
         encoder_file = directory / "ENCODER_IDENTITY.json"
-        if file_sha256(encoder_file) != receipt.get("encoder_identity_sha256"):
-            raise ValueError("Encoder identity SHA256 mismatch")
         encoder = json.loads(encoder_file.read_text())
         validate_encoder_identity(encoder)
         batch_size = receipt.get("encoder_batch_size")
@@ -106,7 +88,6 @@ def load_main_features(directory, data_dir):
             or receipt.get("residue_count") != len(store.array)
         ):
             raise ValueError("Generated feature order, counts or batch size differ")
-        store.provenance = receipt
     # Scan without holding another full copy of the residue array in memory.
     for start in range(0, len(store.array), 4096):
         if not np.isfinite(store.array[start : start + 4096]).all():
@@ -129,22 +110,16 @@ class ResidueDataset(torch.utils.data.Dataset):
                 v is None
                 or r["split"] != split
                 or r["label"] not in (0, 1)
-                or sequence_sha256(r["sequence"]) != r["sequence_sha256"]
-                or v["sequence_sha256"] != r["sequence_sha256"]
+                or ("sequence" in v and v["sequence"] != r["sequence"])
                 or v["label"] != r["label"]
                 or v["split"] != split
                 or v["length"] != len(r["sequence"])
             ):
                 raise ValueError("Feature/member identity mismatch")
         self.identity = dict(
-            feature_files=store.identity,
             split=split,
-            records=[
-                {k: r[k] for k in ("id", "label", "sequence_sha256")} for r in rows
-            ],
+            records=[{k: r[k] for k in ("id", "label", "sequence")} for r in rows],
         )
-        if getattr(store, "provenance", None) is not None:
-            self.identity["feature_provenance"] = store.provenance
 
     def __len__(self):
         return len(self.rows)

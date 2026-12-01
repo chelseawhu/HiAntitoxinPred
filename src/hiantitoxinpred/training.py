@@ -10,7 +10,6 @@ from .model import HiAntitoxinPred, ModelConfig
 from .data import collate_features
 from .metrics import binary_metrics
 from .selection import LossSelection
-from .checkpoints import file_sha256
 
 
 def write_json(path, value):
@@ -242,11 +241,9 @@ def fit(train, val, output, config=None, model_config=None, *, seed=42, device="
             print(json.dumps(row), flush=True)
             if selection.should_stop:
                 break
-        digest = file_sha256(out / "L.pt")
         lock = dict(
             L_epoch=selection.best_epoch,
             val_loss=selection.best_loss,
-            weights_sha256=digest,
             test_evaluated=False,
             stop_epoch=epoch,
             stop_reason="patience" if selection.should_stop else "max_epochs",

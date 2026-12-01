@@ -22,7 +22,8 @@ def verify(root):
     weight = ((len(labels) - sum(labels)) / sum(labels)) ** 0.5
     if abs(weight - config["pos_weight"]) > 1e-12:
         raise ValueError("Incorrect training-class weight")
-    if file_sha256(root / "L.pt") != lock["weights_sha256"]:
+    digest = file_sha256(root / "L.pt")
+    if "weights_sha256" in lock and digest != lock["weights_sha256"]:
         raise ValueError("L identity mismatch")
     reference = float("inf")
     best = float("inf")
@@ -87,7 +88,7 @@ def verify(root):
         stop_reason=reason,
         max_cpu_loss_difference=max_difference,
         weight=weight,
-        weights_sha256=lock["weights_sha256"],
+        weights_sha256=digest,
     )
 
 

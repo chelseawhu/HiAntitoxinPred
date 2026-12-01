@@ -26,7 +26,7 @@ class EncoderTests(unittest.TestCase):
         self.assertNotEqual(f("AB", {"dtype": "cpu"}), f("AB", {"dtype": "gpu"}))
         self.assertEqual(f("AB", {"a": 1, "b": 2}), f("AB", {"b": 2, "a": 1}))
 
-    def test_loader_uses_the_hashed_bin_even_with_alternative_files(self):
+    def test_loader_uses_the_downloaded_bin_even_with_alternative_files(self):
         from unittest.mock import patch
         from types import SimpleNamespace
         import torch
@@ -35,11 +35,6 @@ class EncoderTests(unittest.TestCase):
         model = torch.nn.Linear(1, 1)
         model.config = SimpleNamespace(d_model=1024)
         with (
-            patch.object(
-                self.api,
-                "file_sha256",
-                side_effect=lambda p: self.api.REGISTERED_CHECKSUMS[Path(p).name],
-            ),
             patch("transformers.T5Tokenizer.from_pretrained"),
             patch(
                 "transformers.T5EncoderModel.from_pretrained", return_value=(model, {})
@@ -61,13 +56,6 @@ class EncoderTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 (Path(tmp) / name).write_text("{}")
                 with (
-                    patch.object(
-                        self.api,
-                        "file_sha256",
-                        side_effect=lambda p: self.api.REGISTERED_CHECKSUMS[
-                            Path(p).name
-                        ],
-                    ),
                     patch("transformers.T5Tokenizer.from_pretrained"),
                     patch(
                         "transformers.T5EncoderModel.from_pretrained",

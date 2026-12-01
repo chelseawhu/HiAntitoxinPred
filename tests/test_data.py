@@ -139,17 +139,10 @@ class DataTests(unittest.TestCase):
             (split_path, "split_manifest.json"),
         ]:
             shutil.copyfile(source, self.root / name)
-        hashes = {
-            n: hashlib.sha256((self.root / n).read_bytes()).hexdigest()
-            for n in ("processed_sequences.csv", "split_manifest.json")
-        }
-        feature_files = {"index.json": "abc", "per_residue.npy": "def"}
-        (self.root / "DATA_IDENTITY.json").write_text(
-            json.dumps(dict(files=hashes, feature_files=feature_files))
-        )
-        rows, expected = self.api.read_registered_main(self.root)
+        counts = {"train": [1, 0], "val": [0, 1], "test": [1, 0]}
+        (self.root / "DATA_IDENTITY.json").write_text(json.dumps({"counts": counts}))
+        rows, _ = self.api.read_registered_main(self.root)
         self.assertEqual(rows["train"][0]["label"], 1)
-        self.assertEqual(expected, feature_files)
         p = self.root / "processed_sequences.csv"
         p.write_text(p.read_text().replace("a,AC,1,train", "a,AC,0,train"))
         # Internal CSV/manifest consistency still passes, but registered identity must not.
@@ -159,5 +152,5 @@ class DataTests(unittest.TestCase):
             ],
             0,
         )
-        with self.assertRaisesRegex(ValueError, "SHA256"):
+        with self.assertRaisesRegex(ValueError, "counts"):
             self.api.read_registered_main(self.root)
